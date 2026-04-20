@@ -1,0 +1,8 @@
+node_modules
+dist
+.git
+.DS_Store
+npm-debug.log*
+pi-mono/node_modules
+pi-mono/.git
+kb

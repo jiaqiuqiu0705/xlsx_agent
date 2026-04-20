@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>智能问数 Agent Demo</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand-pill">
+          <span class="brand-dot"></span>
+          <span>Report KB Agent</span>
+        </div>
+        <div class="topbar-actions">
+          <span id="kbBadge" class="top-badge">KB 检查中</span>
+          <span id="agentBadge" class="top-badge">Agent 加载中</span>
+          <button id="refreshBtn" class="ghost-button">Refresh</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside id="hubPanel" class="hub-panel">
+          <div class="hub-head">
+            <div>
+              <p class="eyebrow">PROJECT HUB</p>
+              <h2>知识库 + Wiki + 问数 Agent</h2>
+            </div>
+          </div>
+
+          <div class="hub-scroll">
+            <section class="hub-section">
+              <div class="section-title-row">
+                <h3>Agent Wiki</h3>
+                <span id="wikiMeta" class="mini-badge">检查中</span>
+              </div>
+              <div id="wikiPages" class="wiki-pages"></div>
+              <article id="wikiViewer" class="wiki-viewer">
+                <p class="muted">选择一篇 wiki 页面，在这里预览知识库说明。</p>
+              </article>
+            </section>
+
+            <div id="statusCards" class="cards"></div>
+
+            <section class="hub-section">
+              <h3>示例问法</h3>
+              <div id="sampleQuestions" class="chips"></div>
+            </section>
+          </div>
+        </aside>
+
+        <div id="panelDivider" class="panel-divider" title="拖拽调整面板宽度">
+          <div class="divider-line"></div>
+        </div>
+
+        <section class="chat-stage">
+          <div class="window-shell">
+            <div class="window-topbar">
+              <div class="window-dots">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="window-title">SESSION: REPORT Q&amp;A WORKBENCH</div>
+              <div class="window-actions">
+                <button id="resetBtn" class="ghost-button">Reset</button>
+              </div>
+            </div>
+
+            <div class="window-toolbar">
+              <span id="sessionHint" class="hint">Agent 模式 · 新会话</span>
+            </div>
+
+            <div class="chat-preview-row">
+              <div id="messages" class="messages">
+                <div class="empty-state">
+                  <h3>准备好了</h3>
+                  <p>从左侧看知识库与 Wiki，再在这里直接发起问数或 Agent 演示。</p>
+                </div>
+              </div>
+              <div id="previewPanel" class="preview-panel">
+                <div id="preview-root"></div>
+              </div>
+            </div>
+
+            <form id="askForm" class="composer">
+              <div class="composer-box">
+                <textarea
+                  id="questionInput"
+                  rows="2"
+                  placeholder="输入问题，按 Enter 发送，Shift+Enter 换行..."
+                ></textarea>
+                <button id="submitBtn" type="submit" class="submit-button" aria-label="发送">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="22" y1="2" x2="11" y2="13"></line>
+                    <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                  </svg>
+                </button>
+              </div>
+              <div class="composer-footer">
+                <span id="errorText" class="error-text"></span>
+              </div>
+            </form>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <template id="messageTemplate">
+      <article class="message">
+        <div class="message-meta"></div>
+        <div class="message-body"></div>
+      </article>
+    </template>
+
+    <link rel="stylesheet" href="/preview-dist/preview-panel.css" />
+    <script type="module" src="/app.js"></script>
+    <script src="/preview-dist/preview-panel.js"></script>
+  </body>
+</html>

@@ -1,0 +1,265 @@
+{
+  "project": "Excel报表知识库问答Agent V1",
+  "branchName": "ralph/report-kb-agent-v1",
+  "description": "基于 pi-agent、pi-coding-agent 与 OpenKB 思路，实现仅面向 Excel 财务报表问答的 backend/runtime MVP，支持索引编译、状态机执行、单元格级可追溯回答，以及 10 题精确回归。",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "创建知识库输出目录与索引骨架",
+      "description": "作为系统维护者，我需要固定知识库输出目录和索引骨架，以便后续编译、路由和问答都基于稳定的文件结构运行。",
+      "acceptanceCriteria": [
+        "Running the KB bootstrap step creates the target output structure with index.md, workbook_map.json, summaries/, and template_registry.json",
+        "The generated workbook_map.json is valid JSON and contains a top-level schema that can store workbook metadata, period semantics, entity semantics, and sheet metadata",
+        "The generated index.md contains a recognizable knowledge-base overview section instead of an empty placeholder file",
+        "The bootstrap step is idempotent: running it twice does not corrupt existing generated files",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-002",
+      "title": "提取 xlsx/xls 工作簿元数据与结构特征",
+      "description": "作为系统维护者，我需要从 xlsx 和 xls 报表中提取工作簿、sheet、表头、左轴和合并区特征，以便后续路由和结构定位基于真实表结构工作。",
+      "acceptanceCriteria": [
+        "Given a local xlsx workbook, the extractor returns workbook-level metadata and a non-empty sheet list",
+        "Given a local xls workbook, the extractor returns workbook-level metadata and a non-empty sheet list or an explicit warning for unsupported fields",
+        "For each extracted sheet, the result contains at least one header candidate region, one left-axis profile summary, and merged-cell metadata or an explicit unknown marker",
+        "The extractor output can be serialized into workbook_map.json without manual transformation",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-003",
+      "title": "生成模板指纹、版本注册与索引 warning",
+      "description": "作为系统维护者，我需要把同模板族的工作簿分出模板指纹和模板版本，并输出 warning，以便运行时优先命中正确版本并识别漂移。",
+      "acceptanceCriteria": [
+        "The indexing pipeline computes a deterministic template fingerprint for each workbook based on extracted structure metadata",
+        "The pipeline writes template_registry.json entries that group workbooks by template family and template version",
+        "When a workbook fingerprint does not match an existing version, the output marks it with an explicit review or warning flag instead of silently folding it into an older version",
+        "The indexing run emits machine-readable warnings for missing sheets, empty sheets, and template drift candidates",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-004",
+      "title": "实现 route_report_query 工具",
+      "description": "作为财务/业务分析人员，我希望系统先把自然语言问题路由到候选 workbook 和 sheet，以便后续不会从错误报表中取数。",
+      "acceptanceCriteria": [
+        "Calling route_report_query with entity, period, metric, and intent returns at most 3 workbook candidates and at most 3 sheet candidates",
+        "Each workbook candidate includes workbookId, filePath, periodType, score, and reason",
+        "Each sheet candidate includes workbookId, sheetId, sheetName, score, and reason",
+        "When periodText and periodSlot conflict, the tool returns a warning instead of silently overriding one value",
+        "When the query is ambiguous, the tool returns ambiguity dimensions instead of pretending the route is unique",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 4,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-005",
+      "title": "实现 inspect_sheet_structure 工具",
+      "description": "作为系统维护者，我希望运行时先定位 period anchor、metric anchor 和目标交叉点，再进入取值，以便减少误取数。",
+      "acceptanceCriteria": [
+        "Calling inspect_sheet_structure with a selected workbook and sheet returns a structure result with at least one of periodAnchor, metricAnchor, entityAnchor, or intersectionCandidates",
+        "Each returned intersection candidate includes a cell reference, a confidence score, and a human-readable reason",
+        "The tool returns lightweight structure evidence such as header rows, left-axis rows, or merged range summaries instead of dumping the full sheet",
+        "If no confident candidate can be found, the tool returns warnings and low-confidence candidates rather than a fabricated target cell",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 5,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-006",
+      "title": "实现 read_sheet_cells 工具",
+      "description": "作为财务/业务分析人员，我希望系统读取单元格时同时返回数值和来源，以便可以核对最终结果。",
+      "acceptanceCriteria": [
+        "Calling read_sheet_cells with one or more refs returns evidence entries that include workbookId, filePath, sheetName, and cell or range provenance",
+        "Each evidence entry contains rawValue and displayValue, and includes formula when the workbook provides one",
+        "If a requested reference touches merged cells, the tool returns merged context or an explicit logical top-left explanation",
+        "If a range is requested, the result is traceable to the actual cells inside that range rather than returning only an unlabelled matrix of values",
+        "Evidence missing file, sheet, or cell/range provenance is surfaced as invalid instead of being silently accepted",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 6,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-007",
+      "title": "实现 compute_report_metric 工具",
+      "description": "作为财务/业务分析人员，我希望系统基于 evidence 做确定性单点、求和、差值、同比和占比计算，以便结果可复核且可回归。",
+      "acceptanceCriteria": [
+        "Calling compute_report_metric supports single_point, sum, diff, yoy, and ratio operations with evidenceId-based inputs",
+        "The result includes rawValue, displayValue, formulaText, inputEvidenceIds, and check results for slot, metric, or entity scope when guards are enabled",
+        "When sameSlotGuard is enabled and the inputs are not from the same slot, the tool does not return a successful yoy result",
+        "The result explicitly records whether roundingApplied is true or false",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 7,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-008",
+      "title": "实现 TurnState、SessionState 与状态机主循环",
+      "description": "作为系统维护者，我需要把问答流程组织成强状态机和结构化状态对象，以便运行时能稳定推进、回退和续跑。",
+      "acceptanceCriteria": [
+        "The runtime exposes a TurnState structure that can hold normalized query data, route results, structure results, evidences, computed results, and verification status",
+        "The runtime exposes a SessionState structure that preserves confirmed cross-turn context separately from per-turn transient state",
+        "A single question can advance through the ordered states normalize, route, ambiguity check, locate, read evidence, compute, verify, and final answer without skipping required phases",
+        "The runtime can route a blocked turn into clarification instead of attempting to read evidence immediately",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 8,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-009",
+      "title": "实现高风险歧义守卫与终答校验",
+      "description": "作为财务/业务分析人员，我希望系统在高风险歧义或来源不完整时阻止终答，以便不会拿到看似合理但不可追溯的结果。",
+      "acceptanceCriteria": [
+        "If the user asks for a year-only period like 2024 without a resolved annual or monthly interpretation, the runtime blocks read and compute tool calls and produces a clarification action",
+        "If entity scope is unresolved for cases such as 5160 or 普光, the runtime blocks final value generation until clarification is recorded",
+        "If a final result lacks file, sheet, or cell/range provenance, verification fails with an explicit missing_provenance-style error code",
+        "If a yoy calculation mixes slot 12 and slot 13, verification fails and no final numeric answer is returned",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 9,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-010",
+      "title": "实现 TurnCompactionSnapshot 与快照恢复",
+      "description": "作为系统维护者，我希望长会话压缩后仍保留结构化关键状态，以便系统继续执行时不会丢失已确认条件和关键证据。",
+      "acceptanceCriteria": [
+        "When compaction is triggered, the runtime writes a TurnCompactionSnapshot that includes state, normalized query, confirmations, selected route, selected structure, evidence summaries, and verification status",
+        "The runtime can resume a compacted conversation using the structured snapshot without recomputing the entire turn from raw user text alone",
+        "transformContext can inject a compact human-readable summary derived from the snapshot while the runtime still consumes the structured snapshot directly",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 10,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-011",
+      "title": "建立 10 题精确回归脚本与报告",
+      "description": "作为产品/研发团队成员，我希望本地可以稳定跑 10 题回归并拿到失败归因报告，以便修改后快速判断是否回退。",
+      "acceptanceCriteria": [
+        "A local regression command runs a fixed set of 10 cases covering single-point extraction, aggregate or yoy calculations, and clarification-first behavior",
+        "The regression output records pass or fail for each case plus a machine-readable failure category",
+        "Numeric cases compare raw values using exact equality rather than tolerance-based matching",
+        "Result cases verify that file, sheet, and cell or range provenance is present when a final answer is emitted",
+        "Clarification cases verify that the system asks for clarification before emitting a final value",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 11,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-012",
+      "title": "验证无 UI 的端到端问答闭环",
+      "description": "作为财务/业务分析人员，我希望系统即使没有 Web UI，也能通过本地命令或脚本完成真实问答闭环，以便团队先验证核心能力。",
+      "acceptanceCriteria": [
+        "Run the local entrypoint with a single-point question and confirm it executes routing, structure location, evidence read, verification, and returns a final answer with at least one file/sheet/cell provenance reference",
+        "Run the local entrypoint with a yoy question and confirm it returns a final answer that includes a same-slot-validated comparison chain",
+        "Run the local entrypoint with a clarification-required question and confirm it stops for clarification instead of returning a final numeric answer",
+        "The end-to-end run exits without unhandled exceptions and writes output that can be captured by logs or regression tooling",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 12,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-013",
+      "title": "Web UI v2 — 流式时间线、可折叠工具调用与 Markdown 渲染",
+      "description": "作为演示人员，我希望通过 Web UI 实时看到 Agent 的流式思考、工具调用和最终回答穿插展示，工具结果可折叠，最终回答以 Markdown 格式渲染，左侧 Wiki 面板正常显示知识库内容，以便向团队展示完整的智能问数交互体验。",
+      "acceptanceCriteria": [
+        "Web UI 加载后左侧面板正确显示 Wiki 页面列表、状态卡片和示例问法（调用 /api/status 成功后渲染）",
+        "Agent 回复采用 SSE 流式时间线：文字块和工具调用按到达顺序穿插显示，而非分组堆叠",
+        "工具调用以可折叠的 details/summary 展示：运行中展开显示工具名，完成后自动折叠，点击可重新展开查看输出",
+        "最终回答中的 Markdown 内容（标题、列表、代码块等）被渲染为 HTML 而非原始文本",
+        "左/右面板可通过拖拽分隔条调整宽度",
+        "Enter 发送消息，Shift+Enter 换行；发送按钮为箭头图标",
+        "仅保留 Agent 模式，无确定性问答切换",
+        "Typecheck passes"
+      ],
+      "priority": 13,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    },
+    {
+      "id": "US-014",
+      "title": "Web UI — 文件预览面板（PDF 表格）与关键词编程式高亮",
+      "description": "作为使用智能问数结果的业务人员，我希望在 Web UI 中点击来源/搜索结果后能在右侧实时预览对应 PDF 报表，并自动高亮匹配关键词与支持跳转导航，以便我快速核对表格证据并完成可追溯确认。",
+      "acceptanceCriteria": [
+        "Web UI 增加文件预览面板：给定 PDF 的 fileUrl 可以在页面内渲染并滚动浏览",
+        "文件预览使用 @react-pdf-viewer/core 渲染，并集成 @react-pdf-viewer/search 插件用于高亮与导航",
+        "当外部传入 keywords（string[]）时，文档加载完成后会先 clearHighlights，再调用 highlight(keywords) 并 jumpToMatch(0) 跳转到首个匹配项",
+        "预览面板显示匹配计数（current/total），并提供上一条/下一条按钮，分别调用 jumpToPreviousMatch/jumpToNextMatch",
+        "当用户在聊天/工具输出中选择某条来源或搜索结果时，预览面板会更新 fileUrl 与 keywords，并刷新高亮而不会造成 UI 卡死或崩溃",
+        "如果文件不是 PDF 或无法加载，预览面板展示明确的降级提示而非白屏",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 14,
+      "passes": true,
+      "notes": "",
+      "retryCount": 0,
+      "blocked": false
+    }
+  ]
+}

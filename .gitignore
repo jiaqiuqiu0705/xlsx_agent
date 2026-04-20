@@ -1,0 +1,21 @@
+node_modules/
+dist/
+test/
+docs/
+screenshots/
+pi-mono/node_modules
+*.js.map
+*.d.ts
+*.d.ts.map
+.DS_Store
+
+.claude
+.cursor
+.agents
+
+# Local knowledge base data (often contains private Excel reports)
+kb/
+kb-*/
+
+# Local provider keys / private notes (keep scripts folder trackable)
+scripts/ralph/CLAUDE.md

@@ -1,0 +1,389 @@
+## Codebase Patterns
+- TypeScript ESM module with Node16 module resolution; imports use `.js` extension
+- Tests use vitest with config scoped to `test/**/*.test.ts` to avoid picking up pi-mono tests
+- KB bootstrap follows OpenKB-style "compile once" pattern: write-if-missing for idempotency
+- Type definitions live alongside implementation in `src/kb/types.ts`, exported via barrel `index.ts`
+- Guard functions are pure: they inspect TurnState fields and return GuardResult/TurnVerification without side effects
+- workbook_map.json schema version is 2; template_registry.json version is 1
+- Extractor uses `xlsx` (SheetJS v0.18.5) for both xlsx and xls parsing; `sheet_to_json(ws, {header:1})` gives 2D array
+- SheetJS `ws["!merges"]` returns `XLSX.Range[]` with `s.r/s.c/e.r/e.c` (0-indexed); reliable for xlsx, may be empty for xls
+- Test fixtures for xlsx/xls are created programically via `XLSX.utils.book_new()` + `aoa_to_sheet()` + `writeFile()`
+- Template fingerprint uses `crypto.createHash("sha256")` on sorted sheet names + layout types + header hashes + merge counts
+- Template family extracted from filename: pattern `YYYYMM(KEY).xls` → family=KEY; `YYYYMMname.xlsx` → family=name
+- Indexer pipeline (`indexWorkbooks`) reads directory recursively, extracts metadata, computes fingerprints, writes both JSON files
+- Period code regex: `/^\d{4}(?:0[1-9]|1[0-2]|13)/` matches YYYYMM and YYYY13
+- Runtime code lives under `src/runtime/`; types in `types.ts`, tools in dedicated files (e.g. `router.ts`, `inspector.ts`)
+- Entity matching uses substring containment for both Chinese and alphanumeric text (entity may be embedded in larger string)
+- Inspector tool reads actual Excel files at runtime; uses SheetMetadata hints for header range when available, auto-detects otherwise
+- Anchor confidence scoring: exact header match ~0.9, outside-header match ~0.6, generic keyword match ~0.3
+- Intersection candidates are deduplicated by cellRef, sorted by confidence descending
+- readSheetCells assigns `ev-${index}` as evidenceId; when combining multiple read results, reassign unique IDs to avoid collision
+- YoY computation intentionally compares different year slots; use month-consistency check instead of sameSlotGuard
+- Inspector period matching with generic keywords ("本期", "本年") can match multiple columns; prefer explicit period text headers
+- @react-pdf-viewer v3 is only compatible with React 18; React 19 breaks internal hooks dependency comparison (areHookInputsEqual)
+- Vite IIFE define must cover all process.* references (process.versions, process.type, process.platform) not just process.env
+
+## 2026-04-16 22:23 - US-001
+- 实现了 KB bootstrap 功能：创建 kb/ 目录结构（index.md, workbook_map.json, summaries/, template_registry.json）
+- 定义了完整的 TypeScript 类型系统：WorkbookMap, TemplateRegistry, WorkbookFileEntry, SheetMetadata 等
+- 实现了幂等性：运行两次不会覆盖已有文件
+- 编写了 6 个测试全部通过
+- 更改的文件：
+  - .gitignore (新建)
+  - package.json (新建)
+  - tsconfig.json (新建)
+  - vitest.config.ts (新建)
+  - src/index.ts (新建)
+  - src/kb/index.ts (新建)
+  - src/kb/types.ts (新建)
+  - src/kb/bootstrap.ts (新建)
+  - test/kb/bootstrap.test.ts (新建)
+- **未来迭代的学习：**
+  - vitest 默认会搜索所有子目录，包括 pi-mono 中的测试。必须在 vitest.config.ts 中设置 `include: ["test/**/*.test.ts"]` 来限定范围。
+  - TypeScript 使用 Node16 module resolution，import 路径必须带 `.js` 后缀。
+  - `node:path` 而不是 `Node:path`（大小写敏感）。
+  - workbook_map.json 的完整 schema 已在 types.ts 中定义，后续 US-002 提取元数据时直接使用这些类型。
+---
+
+## 2026-04-16 23:00 - US-002
+- 实现了 xlsx/xls 工作簿元数据与结构特征提取器 (extractWorkbook)
+- 功能包括：
+  - 读取 xlsx 和 xls 文件，返回 workbook 级元数据和 sheet 列表
+  - 对每个 sheet 检测 header candidate region（支持多行表头、标题行上方检测）
+  - 检测 left-axis profile（左侧列语义推断、纵向合并范围）
+  - 提取 merged-cell metadata，xls 格式返回 explicit unknown marker
+  - 布局类型分类：statement、symmetric_balance_sheet、pivot_block、ledger_detail、catalog、dimension_mapping、unknown
+  - 输出可直接序列化为 workbook_map.json 的 SheetMetadata
+- 编写了 14 个测试（含边界情况），全部通过
+- 更改的文件：
+  - src/kb/extractor.ts (新建)
+  - src/kb/index.ts (更新导出)
+  - test/kb/extractor.test.ts (新建)
+- **未来迭代的学习：**
+  - SheetJS `writeFile(wb, path, {bookType: "biff8"})` 可写 xls 格式，用于测试
+  - 空 sheet（无 `!ref`）走 early return 分支，mergedCells confidence 为 "unknown"
+  - 标题行（只有单列文字）需要 fallback 从 `nonEmpty >= 2` 降到 `>= 1` 才能检测到 header
+---
+
+## 2026-04-16 23:15 - US-003
+- 实现了模板指纹计算、版本注册与索引 warning 功能：
+  - `computeTemplateFingerprint`: 基于 sheet 名(排序)、layout type、header cell hash、merge count、leftAxis semantic 的确定性 SHA-256 指纹
+  - `extractTemplateFamily`: 从文件名提取模板族名（支持 YYYYMM(KEY).xls、YYYYMMname.xlsx 等模式）
+  - `indexWorkbooks`: 完整索引管线——递归扫描工作簿目录、提取元数据、计算指纹、分配版本、写入 JSON、发射 warning
+  - Warning 体系：empty_sheet、missing_sheet、template_drift、new_template_version、read_error 五类机器可读 warning
+  - 同族不同结构自动创建新版本并标记 template_drift warning
+  - 跨同族文件检测 missing sheet
+  - 自动解析 period 语义（monthly/annual_report）和 entity 语义
+- 编写了 26 个测试全部通过（含指纹确定性、族提取、版本分组、drift 检测、missing sheet 检测等）
+- 更改的文件：
+  - src/kb/indexer.ts (新建)
+  - src/kb/index.ts (更新导出)
+  - test/kb/indexer.test.ts (新建)
+- **未来迭代的学习：**
+  - `crypto` 模块在 Node16 ESM 中通过 `import * as crypto from "node:crypto"` 导入
+  - per-sheet extraction warnings 应归入 `read_error` code，而非 `missing_sheet`，两者语义不同
+  - 模板族提取需要兼容 `YYYYMM(KEY).xls`（括号内容）和 `YYYYMM中文名.xlsx`（无括号后缀）两种命名风格
+---
+
+## 2026-04-16 23:11 - US-004
+- 实现了 route_report_query 路由工具：
+  - 接受 entityText、periodText、periodSlot、metricText、comparisonSlot、intent 参数
+  - 基于 workbook_map.json 索引进行候选匹配和评分
+  - Period 解析：支持纯数字码(202407)、中文月(2024年7月)、年报(2024年年报/全年)、仅年(2024年)
+  - Period scoring：精确匹配+40，年仅匹配(slot unresolved)+15，年仅匹配(slot mismatch)+5
+  - Entity scoring：精确ID/displayName/alias匹配+30，tag/family精确匹配+10
+  - Sheet scoring：metric匹配sheet名称+30，metric匹配keywords+20，metric匹配header cells+15
+  - 最多返回3个workbook候选和3个sheet候选
+  - periodText/periodSlot冲突时返回warning
+  - 歧义检测：year-only period(高+阻塞)、period slot冲突(高+阻塞)、entity多候选(中)、metric无匹配(中)、scope多候选得分接近(低)
+  - 中文实体匹配使用Chinese-aware substring逻辑：字母数字类型精确匹配，中文允许子串匹配
+- 编写了 24 个测试全部通过
+- 更改的文件：
+  - src/runtime/types.ts (新建)
+  - src/runtime/router.ts (新建)
+  - src/index.ts (更新导出)
+  - test/runtime/router.test.ts (新建)
+- **未来迭代的学习：**
+  - 实体别名匹配不能对字母数字做宽松substring匹配，否则 "LB1240" 会错误匹配 "1240"（因为 lb1240 includes 1240）
+  - 中文实体名需要允许substring匹配，因为 "普光" 应匹配 "普光合并"
+  - Router 是纯函数，接收 WorkbookMap + RouteQueryInput，不直接读取文件系统
+  - 路由后的 sheet candidates 应排除 catalog/empty 类型的 sheet
+  - 当没有 metric match 时，返回低置信度 fallback candidates 而不是空结果
+---
+## 2026-04-16 23:26 - US-005
+- 实现了 inspect_sheet_structure 工具：
+  - 接受 filePath、sheetName、periodSlot、metricText、entityText、sheetMetadata 参数
+  - 读取实际 Excel 文件，结合 workbook_map.json 的 SheetMetadata 提示进行结构定位
+  - Period anchor：在 header rows 中扫描匹配 periodSlot 的单元格（支持多种格式：YYYY年M月、YYYY/MM、YYYY-MM、年报/全年/年度等）
+  - Metric anchor：在左轴列和前5列中扫描匹配 metricText 的行标签（支持中文子串匹配）
+  - Entity anchor：在 header 和数据区前10行中扫描匹配 entityText 的单元格（支持子串匹配）
+  - Intersection candidates：基于 period anchor 的列和 metric anchor 的行计算交叉点，返回 cellRef、confidence、reason、rawValue
+  - Structure evidence：返回 header row samples、left-axis row samples、merged range summaries
+  - 降级策略：无精确 period 匹配时搜索全表 → 无结果时匹配通用关键词（本月/本期/本年/累计等）作为低置信度 fallback
+  - 无精确 metric 匹配时扫描更宽列范围 → 仍然无匹配时搜索 header rows
+  - 无 period anchor 但有 metric anchor 时，返回 metric 行中第一个数值作为低置信度候选
+  - 错误处理：文件不存在、sheet 不存在均返回明确 warning 而非抛异常
+- 编写了 26 个测试全部通过
+- 更改的文件：
+  - src/runtime/types.ts (新增 InspectSheetInput, Anchor, IntersectionCandidate, StructureEvidence, InspectSheetResult 类型)
+  - src/runtime/inspector.ts (新建)
+  - src/index.ts (更新导出)
+  - test/runtime/inspector.test.ts (新建)
+- **未来迭代的学习：**
+  - Period 匹配中，通用关键词（"本月"、"本期"等）不应在 isPeriodMatch 中作为高置信度匹配，而应作为独立的低置信度 fallback 逻辑
+  - Entity 匹配需要支持子串包含，因为单元格值可能是 "编制单位: LB1240" 而不是精确的 "LB1240"
+  - inspectSheetStructure 是纯函数，不直接写文件系统，只读取 Excel 文件
+  - 测试中使用 XLSX.utils.aoa_to_sheet + writeFile 创建带 merges 的测试工作簿
+---
+## 2026-04-16 23:44 - US-006
+- 实现了 read_sheet_cells 工具：
+  - 接受 workbookId(可选)、filePath、sheetName、refs(A1格式单格或范围) 参数
+  - 单格读取返回 rawValue、displayValue、formula(如果有)、mergedContext(合并格)
+  - 范围读取返回 cells 数组，每个 cell 带完整 provenance（cellRef、row、col、rawValue、displayValue、formula）
+  - 合并格处理：自动检测 cell 是否在 merge range 内，非左上格继承左上格的值并给出解释
+  - 无效 provenance 标记：缺失 filePath/sheetName/ref 的证据标记为 valid=false 并附带 validationErrors
+  - 输入验证：空输入返回 invalid evidence，格式错误的 ref 抛出 Invalid reference 错误
+  - 文件不存在或 sheet 不存在返回 warnings 而非抛异常
+- 编写了 21 个测试全部通过
+- 更改的文件：
+  - src/runtime/types.ts (新增 ReadCellsInput, CellProvenance, MergedContext, EvidenceEntry, ReadCellsResult 类型)
+  - src/runtime/reader.ts (新建)
+  - src/index.ts (更新导出)
+  - test/runtime/reader.test.ts (新建)
+- **未来迭代的学习：**
+  - SheetJS readSheetCells 使用 `cellFormula: true` 选项读取公式；cell.f 是公式字符串
+  - cell.w 是格式化显示文本，cell.v 是原始值；当 cell.w 不可用时用 String(cell.v) 作为 fallback
+  - 合并格中只有左上格有值，其他格的 cell 对象可能是 undefined；需要从左上格继承值
+  - A1 格式 ref 验证需要自己用正则 `/^[A-Z]{1,3}\d+$/` 做前置检查，SheetJS 的 decode_cell 对非法 ref 行为不确定
+---
+## 2026-04-16 23:58 - US-007
+- 实现了 compute_report_metric 工具：
+  - 支持 5 种操作：single_point、sum、diff、yoy、ratio
+  - 结果包含 rawValue、displayValue、formulaText、inputEvidenceIds、roundingApplied
+  - sameSlotGuard：当启用且 yoy 输入不在同一 period slot 时阻止计算
+  - 可选 guard checks：slotCheck、metricCheck、entityCheck（基于 context 映射表）
+  - 输入支持 evidenceId 引用解析、非数值检测、字符串数字解析（含千分位）
+  - 四舍五入支持（rounding 参数），displayValue 自动格式化
+  - yoy 使用 |prior| 做分母以处理负数先验值
+- 编写了 35 个测试全部通过
+- 更改的文件：
+  - src/runtime/types.ts (新增 MetricOperation, GuardCheck, ComputeMetricInput, ComputedResult 类型)
+  - src/runtime/computer.ts (新建)
+  - src/index.ts (更新导出)
+  - test/runtime/computer.test.ts (新建)
+- **未来迭代的学习：**
+  - computeReportMetric 是纯函数，接收 ComputeMetricInput，不直接读文件系统
+  - sameSlotGuard 仅对 yoy 操作生效，非 yoy 操作的 slot 差异通过 slotCheck 信息性返回但不阻止计算
+  - yoy 公式使用 `Math.abs(prior)` 做分母，避免负数先验值导致符号反转
+  - Guard checks 是可选的——只有提供对应的 context（slotContext/metricContext/entityContext）才会生成对应的 check 结果
+---
+
+## 2026-04-17 00:14 - US-008
+- 实现了 TurnState、SessionState 与状态机主循环：
+  - 定义了完整的 AgentMainState 枚举（11个状态）和 TurnState/SessionState 类型
+  - TurnState 包含：turnId、state、userInput、normalizedQuery、confirmations、ambiguities、clarification、routeResult、structureLocation、evidences、computedResult、verification、answer、runtimeMeta
+  - SessionState 包含：sessionId、confirmedContext（跨轮确认）、businessRules、lastResolvedTurn
+  - 状态机实现（ReportStateMachine）：严格遵循允许的转换表，禁止跳过阶段
+  - 19个主状态转换 + 每个状态到 FAILED 的失败转换
+  - 高级 API：startTurn、setNormalizedQuery、setRouteResult、checkAmbiguities、answerClarification、setStructureLocation、setEvidences、setComputedResult、setVerification、setFinalAnswer
+  - Fallback API：fallbackToRoute、fallbackToLocate、fallbackToClarificationFromLocate、fallbackToClarificationFromCompute
+  - 重试预算机制：maxAutoRetry=3，超过后自动转入 FAILED 状态
+  - runPipeline 纯函数：一次性跑完整个问答管线
+  - 纯函数辅助：getValidTransitions、isValidTransition、getTransitionTarget
+  - Session 更新：setFinalAnswer 时自动更新 lastResolvedTurn
+- 编写了 61 个测试全部通过
+- 更改的文件：
+  - src/runtime/types.ts (新增 AgentMainState, TurnIntent, ComparisonMode, VerificationErrorCode, TurnAmbiguity, TurnClarification, NormalizedQuery, TurnConfirmations, TurnRouteResult, StructureLocation, EvidenceProvenance/Value/Semantics, TurnEvidence, TurnComputedResult, TurnVerification, TurnAnswer, TurnRuntimeMeta, TurnState, SessionState, TransitionCondition, StateTransition, TransitionResult, OnStateChange)
+  - src/runtime/state-machine.ts (新建 - ReportStateMachine 类 + runPipeline + 纯函数)
+  - src/index.ts (更新导出)
+  - test/runtime/state-machine.test.ts (新建)
+- **未来迭代的学习：**
+  - 状态机转换表使用 Map<from, Map<condition, to>> 做高效查找
+  - FAILED 转换从每个状态都可达，用于系统性失败（工作簿无法打开、工具连续异常等）
+  - checkAmbiguities 方法自动为第一个阻塞歧义创建 clarification 对象
+  - setVerification 根据 error code 自动选择回退方向：missing_provenance→LOCATE_STRUCTURE, route_not_confident→ROUTE_CANDIDATES, 其他→WAIT_CLARIFICATION
+  - advanceToState 辅助函数可以在测试中快速推进状态机到任意状态
+---
+
+## 2026-04-17 00:30 - US-009
+- 实现了高风险歧义守卫与终答校验模块：
+  - `isYearOnlyPeriod`: 检测 periodSlot 是否仅为年份（4位数字，无月/年报后缀）
+  - `detectPeriodAmbiguity`: 检测年份歧义（未明确年报/月报），考虑 session 的 periodPreference
+  - `detectEntityAmbiguity`: 检测实体范围歧义（纯数字代码如 "5160" 或短中文名如 "普光"）
+  - `checkBlockingAmbiguities`: 聚合所有阻塞级歧义
+  - `guardBeforeRead`: 阻止 READ_EVIDENCE 调用，返回 clarification（年份歧义优先于实体歧义）
+  - `guardBeforeCompute`: 阻止 COMPUTE_RESULT 调用，额外检测 yoy 的 slot 12 vs 13 混比
+  - `verifyFinalAnswer`: 终答前校验——检查 provenance 完整性、slot 一致性、实体 scope 确认、无未解决阻塞歧义
+  - TurnState 便捷封装：checkTurnAmbiguities、guardTurnBeforeRead、guardTurnBeforeCompute、verifyTurnFinalAnswer
+- 编写了 59 个测试全部通过
+- 更改的文件：
+  - src/runtime/guards.ts (新建)
+  - src/index.ts (更新导出)
+  - test/runtime/guards.test.ts (新建)
+- **未来迭代的学习：**
+  - Guard 函数设计为纯函数，不直接操作状态机，便于独立测试和组合使用
+  - `isYearOnlyPeriod` 使用正则 `/^\d{4}$/` 和 `/^\d{4}(0[1-9]|1[0-2]|13)$/` 做判定，与 codebase 的 period code regex 一致
+  - yoy slot 12 vs 13 混比检测基于 periodSlot 和 comparisonSlot 的最后两位数字比较
+  - verifyFinalAnswer 会对多个 evidence 遍历检查 provenance，但错误码去重（同一错误码只报告一次）
+  - Session 的 periodPreference.whenUserSaysYearOnly 可以覆盖默认行为：treat_as_annual 直接通过，must_clarify 触发澄清
+---
+
+## 2026-04-17 00:37 - US-010
+- 实现了 TurnCompactionSnapshot 与快照恢复模块：
+  - `createCompactionSnapshot(turn, session?)`: 从 TurnState + SessionState 创建结构化快照
+  - 快照包含：state、normalizedQuery、confirmations、blockingAmbiguities、clarification、selectedRoute、selectedStructure、evidenceSummaries、computedResult、verificationStatus、runtimeMeta
+  - 只保留阻塞歧义（非阻塞的被丢弃），只保留最佳路由候选，证据只保留摘要
+  - `restoreFromSnapshot(snapshot, rawQuestion?)`: 从快照恢复完整 TurnState，可继续管线执行
+  - 恢复时将摘要还原为 TurnState 完整字段（routeResult、structureLocation、evidences、computedResult、verification）
+  - `transformContext(snapshot)`: 从快照生成人类可读的紧凑摘要文本，用于模型上下文注入
+  - 定义了完整类型：TurnCompactionSnapshot、EvidenceSummary、CompactionOutput
+- 编写了 43 个测试全部通过（含 createSnapshot、transformContext、restoreFromSnapshot、round-trip 往返验证、session 集成）
+- 更改的文件：
+  - src/runtime/types.ts (新增 TurnCompactionSnapshot, EvidenceSummary, CompactionOutput 类型)
+  - src/runtime/compaction.ts (新建)
+  - src/index.ts (更新导出)
+  - test/runtime/compaction.test.ts (新建)
+- **未来迭代的学习：**
+  - Compaction 模块设计为纯函数，不操作状态机，便于独立测试和组合使用
+  - 快照恢复时 operation 和 VerificationErrorCode 使用 `as` 类型断言从 string 转回联合类型（snapshot 中为 string 以兼容序列化）
+  - Round-trip 测试（snapshot → restore → snapshot）是验证快照保真度的关键测试模式
+  - 结构定位恢复时 confidence 设为 1（表示已确认），实际运行时可能需要调整
+---
+
+## 2026-04-17 01:03 - US-011
+- 实现了 10 题精确回归脚本与报告系统：
+  - 创建 test/regression/ 目录，包含 fixtures.ts（测试夹具）、runner.ts（管线执行器）、regression.test.ts（回归测试）
+  - 10 个回归用例覆盖 3 类场景：4 单点取数、4 聚合/同比计算、2 澄清行为
+  - 每个用例通过完整管线执行：normalize → route → guard → inspect → read → compute → verify
+  - 数值类用例使用精确相等（===）判定，不做容差比较
+  - 结果类用例校验 file/sheet/cell provenance 完整性
+  - 澄清类用例验证系统在终答前先请求澄清
+  - 输出结构化报告：每个用例 pass/fail + 失败分类（wrong_value/missing_provenance/no_clarification/pipeline_error 等）
+  - 11 个测试全部通过（10 个用例 + 1 个报告汇总）
+- 更改的文件：
+  - test/regression/fixtures.ts (新建 - 测试夹具创建、WorkbookMap 构建、用例定义、结果类型)
+  - test/regression/runner.ts (新建 - 回归管线执行器、结果评估器)
+  - test/regression/regression.test.ts (新建 - vitest 回归测试套件)
+- **未来迭代的学习：**
+  - readSheetCells 的 evidenceId 使用 `ev-${index}` 模式，多次调用会产生相同 ID；当多个 evidence 需要传给 computeReportMetric 时，必须用唯一 ID 重命名
+  - Inspector 的 period 匹配对于资产负债表（"期末余额"/"期初余额" 列）不会产生 periodAnchor；需要 fallback 到"取 metric 行第一个数值列"
+  - Entity ambiguity guard 中，同一实体在不同 period 的多个 workbook 中出现时，需要按 unique entityId 计数而非 file 数量
+  - YoY 计算不应使用 sameSlotGuard（因为同比就是不同 year 的同月对比），而应单独验证月份部分一致且非 12/13 混比
+  - 回归夹具的 sheet header 列应使用显式期间文本（如 "2024年7月"）而非通用关键词（如 "本期金额"），以便 Inspector 能精确匹配到正确的 period 列
+  - 通用 keyword fallback（"本期"、"本年"）在 Inspector 中容易匹配到多列，导致取到错误的值列
+---
+
+## 2026-04-17 01:22 - US-012
+- 实现了无 UI 的端到端问答闭环：
+  - `src/normalizer.ts`：基于模式匹配的查询规范化器，从自然语言提取 entity/period/metric/intent
+  - `src/entrypoint.ts`：主管道函数 `runQuestion`，编排 normalize → route → guard → inspect → read → compute → verify 全链路
+  - `src/cli.ts`：CLI 入口，支持 `npx tsx src/cli.ts "问题" --kb ./kb` 命令行调用
+  - 支持 4 种操作：single_point、yoy、diff、ratio
+  - 支持 clarification 阻塞：year-only period 和 ambiguous entity 自动拦截
+  - 返回结构化 JSON：answer + provenance 或 clarification + reason
+  - 资产负债表 fallback：当无 period anchor 时从 metric 行取第一个数值列
+- 编写了 12 个端到端测试全部通过（覆盖 AC-1/AC-2/AC-3/AC-4 + diff/ratio/annual 扩展）
+- 全部 338 个测试通过（12 个新 e2e + 326 个已有测试）
+- 更改的文件：
+  - src/normalizer.ts (新建)
+  - src/entrypoint.ts (新建)
+  - src/cli.ts (新建)
+  - src/index.ts (更新导出)
+  - test/e2e/e2e.test.ts (新建)
+- **未来迭代的学习：**
+  - `runQuestion` 是纯函数（同步），接收 question + workbookMap + filePaths，不依赖文件系统以外的外部 IO
+  - EvidenceEntry.rawValue 是 `unknown` 类型，赋值给 TurnEvidence.value.rawValue (string|number|null) 时需要显式类型断言
+  - Normalizer 使用最长匹配优先（如 "普光合并" 优先于 "普光"），避免子串误匹配
+  - CLI 入口在 workbookMap 文件不存在时提供友好错误提示，不会崩溃
+  - 资产负债表的 "期末余额"/"期初余额" 列不含 period 文本，Inspector 无法产生 periodAnchor；entrypoint 使用 fallback 取 metric 行第一个数值列
+---
+
+## 2026-04-17 10:30 - US-013
+- 实现了 Web UI v2，核心改动：
+  - **流式时间线**：SSE 事件流中的 text_delta 和 tool_start/tool_end 按到达顺序穿插渲染到单一 timeline 容器，使用 cursor-based DOM 插入（lastInsertedEl 追踪），不再分组堆叠
+  - **可折叠工具调用**：工具步骤使用 `<details>/<summary>` 结构，运行中自动展开显示工具名和 running 状态，完成后自动折叠（details.open = false），带 ▸ 箭头指示器；错误时保持展开
+  - **Markdown 渲染**：finalizeAnswer 时对累积的 textContent 调用已有的 markdownToHtml() 转换为 HTML，添加 markdown-preview class
+  - **Wiki 面板修复**：补充了在重构中丢失的 fetchStatus() 函数（调用 /api/status → state.status = payload → renderStatus()），恢复左侧面板 Wiki 页面列表、状态卡片、示例问法的正常渲染
+  - **移除确定性问答**：删除 state.mode、updateModeButtons、submitQuestion、renderDeterministicResponse 等代码，仅保留 Agent 模式
+  - **UI 交互优化**：左右面板可拖拽分隔条（min 220px / max 600px）、Enter 发送 / Shift+Enter 换行、发送按钮改为箭头 SVG 图标
+- 通过 agent-browser 在 Chrome 中验证 Wiki 面板渲染、状态卡片、示例问法按钮均正常
+- 更改的文件：
+  - web/app.js (重写流式渲染、删除确定性模式、补充 fetchStatus)
+  - web/index.html (移除模式切换按钮、调整 session hint)
+  - web/styles.css (新增 stream-timeline/stream-step/stream-thinking CSS、details/summary 折叠样式、删除旧 trace/mode CSS)
+- **未来迭代的学习：**
+  - `<script type="module">` 中的变量和函数不在全局作用域，无法从浏览器 console 直接访问；调试时需要用 agent-browser eval 注入代码
+  - 模块级代码如果有未定义函数调用（如 fetchStatus()），会导致整个模块顶层执行中断，但在此之前注册的 addEventListener 仍然有效
+  - 流式 DOM 操作使用 cursor 模式（lastInsertedEl）比 append 更灵活，支持在任意位置插入新元素
+  - `<details>/<summary>` 是原生 HTML 折叠方案，无需 JS 即可工作；通过 `details.open` 属性可以程序化控制展开/折叠
+  - textContent → innerHTML 切换时要注意 XSS：markdownToHtml() 内部已使用 escapeHtml() 对内容转义
+---
+
+## 2026-04-17 12:13 - US-014
+- 实现了 Web UI 文件预览面板与关键词编程式高亮：
+  - **React Island 架构**：使用 Vite 单独构建 React bundle（IIFE 格式），嵌入到现有 vanilla JS Web UI 中的 `#preview-root` 容器
+  - **@react-pdf-viewer 集成**：使用 core@3.12.0 + search@3.12.0 + pdfjs-dist@3.11.174
+  - **PdfPreviewPanel 组件**：支持 fileUrl 加载 PDF、keywords 编程式高亮（clearHighlights → highlight → jumpToMatch(0)）、prev/next 导航、匹配计数（current/total）、关闭按钮
+  - **后端 /api/artifact 端点**：按 id 或 path 参数从 KB_DIR 提供文件，支持路径遍历防护（strip ..和前导/）、Content-Type 推断、Content-Disposition inline
+  - **来源链接注入**：MutationObserver 监听消息区域新内容，自动检测 provenance 文本并注入带 data-preview-url 的可点击链接
+  - **PreviewRequest 通信**：通过 window.postMessage 在 vanilla JS 和 React 之间传递预览请求
+  - **预览面板布局**：右侧滑出式面板（420px 宽），响应式适配（1080px 以下 50%，720px 以下 300px 底部展开）
+  - **降级提示**：PDF 加载失败时显示明确错误信息而非白屏
+- 编写了 14 个测试（路径安全、Content-Type 映射、bundle 完整性、HTML/CSS 集成检查）
+- 全部 356 个测试通过（14 个新 + 342 个已有），typecheck 通过
+- 更改的文件：
+  - package.json (新增 @react-pdf-viewer/core, @react-pdf-viewer/search, pdfjs-dist, react, react-dom, vite, @vitejs/plugin-react, @types/react, @types/react-dom)
+  - vite.preview.config.mjs (新建 - Vite 构建配置)
+  - web/preview-src/main.tsx (新建 - React PdfPreviewPanel 组件)
+  - web/preview-dist/preview-panel.js (构建产物 - React bundle)
+  - web/preview-dist/preview-panel.css (构建产物 - 包含 pdf-viewer CSS)
+  - web/preview-dist/pdf.worker.min.js (从 pdfjs-dist 复制)
+  - web/index.html (新增 preview-root 容器、chat-preview-row 布局、bundle 脚本引用)
+  - web/app.js (新增 sendPreviewRequest、closePreviewPanel、provenance 链接注入、MutationObserver)
+  - web/styles.css (新增 preview-panel、pdf-preview-panel、provenance-link、响应式布局样式)
+  - src/web-server.ts (新增 /api/artifact 端点)
+  - test/web/web-server.test.ts (新建 - 14 个测试)
+- **未来迭代的学习：**
+  - @react-pdf-viewer v3 需要 pdfjs-dist@3.x，与 pdfjs-dist@5.x 不兼容，必须降级安装
+  - Vite IIFE 构建 + emptyOutDir 会清除预复制的 worker 文件，需要设置 emptyOutDir: false 或在构建后复制
+  - React Island 模式（在 vanilla JS 应用中嵌入 React root）通过 postMessage 通信是最小侵入的集成方式
+  - Worker URL 使用 `/preview-dist/pdf.worker.min.js` 相对路径，由 web-server 的 serveStatic 自动服务
+  - pdfjs-dist 的 eval 警告在 Vite 构建时无法避免，但不影响运行时功能
+  - MutationObserver 是在不修改现有渲染逻辑的情况下注入 provenance 链接的最佳方式
+---
+
+## 2026-04-17 12:30 - US-014 (retry fix)
+- 修复了 Validator 发现的 `process is not defined` 运行时崩溃问题
+- 根因：Vite IIFE 构建产物中保留了 pdfjs-dist 对 `process.env.NODE_ENV` 的引用，浏览器环境无 Node.js globals 导致崩溃
+- 修复方案：在 vite.preview.config.mjs 中添加 `define: { 'process.env.NODE_ENV': JSON.stringify('production'), 'process.env': {} }`
+- 重新构建 bundle（`npx vite build --config vite.preview.config.mjs`），产物中确认零 process 引用
+- 通过 agent-browser 验证：#preview-root 正常渲染 React 组件，显示占位符文本，无 JS 错误
+- 全部 356 个测试通过，typecheck 通过
+- 更改的文件：
+  - vite.preview.config.mjs (添加 define 替换 process.env)
+  - web/preview-dist/preview-panel.js (重新构建的 bundle)
+- **未来迭代的学习：**
+  - Vite IIFE 格式 bundle 不会自动替换 `process.env` 引用（不同于 ESM/CJS 格式），必须手动在 `define` 中声明
+  - 同时定义 `'process.env.NODE_ENV'` 和 `'process.env': {}` 可覆盖 pdfjs-dist 中两种引用模式
+  - 构建后用 `grep -c 'process\.' bundle.js` 验证零引用是有效的 CI 检查
+---
+
+## 2026-04-17 12:50 - US-014
+- 修复了 Validator 第2次验证发现的 PDF 预览面板崩溃问题：
+  - **根因**：React 19.2.5 与 @react-pdf-viewer/core@3.12.0 不兼容。React 19 内部 hooks 依赖比较函数 (areHookInputsEqual) 对 undefined deps 数组处理方式改变，导致 TypeError: Cannot read properties of undefined (reading 'length')
+  - **修复1**：降级 React 从 19.2.5 到 18.3.1（@react-pdf-viewer v3 设计目标版本）
+  - **修复2**：扩展 Vite define 配置覆盖所有 process.* 引用（process.versions, process.type, process.platform, process.version）
+  - **修复3**：添加 React ErrorBoundary 组件，任何崩溃显示降级提示而非白屏
+  - **修复4**：postMessage payload 规范化，确保 keywords 始终为数组而非 undefined
+- typecheck 通过，356 测试全部通过
+- 更改的文件：
+  - package.json (react@18, react-dom@18)
+  - package-lock.json (依赖锁更新)
+  - vite.preview.config.mjs (扩展 define 覆盖所有 process.* 引用)
+  - web/preview-src/main.tsx (添加 ErrorBoundary、payload 规范化、error 状态独立渲染)
+  - web/preview-dist/preview-panel.js (重新构建的 bundle，零 process 引用)
+- **未来迭代的学习：**
+  - @react-pdf-viewer v3 只兼容 React 18；React 19 的 areHookInputsEqual 函数对 undefined deps 处理不同会导致崩溃
+  - ErrorBoundary 是防止 React 组件崩溃导致白屏的关键防线，应包裹在最外层
+  - postMessage 传递的 payload 应在接收端规范化（Array.isArray 检查），不信任发送方的数据格式
+---

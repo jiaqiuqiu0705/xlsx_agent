@@ -1,0 +1,46 @@
+{
+  "name": "report-kb-agent",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Excel report knowledge base Q&A agent runtime",
+  "scripts": {
+    "build": "tsc",
+    "build:frontend": "vite build -c vite.web.config.mjs",
+    "build:preview": "vite build -c vite.preview.config.mjs",
+    "agent:ask": "npm run build && node dist/agent-cli.js ask",
+    "agent:chat": "npm run build && node dist/agent-cli.js chat",
+    "kb:bootstrap": "npm run build && node dist/kb-cli.js bootstrap --kb ./kb",
+    "kb:build": "npm run build && node dist/kb-cli.js build --kb ./kb --source ./kb",
+    "kb:curate": "npm run build && node dist/kb-cli.js curate --kb ./kb",
+    "kb:curate:dry": "npm run build && node dist/kb-cli.js curate --kb ./kb --no-llm",
+    "kb:explore": "npm run build && node dist/kb-cli.js explore --kb ./kb",
+    "kb:merge": "npm run build && node dist/kb-cli.js merge --kb ./kb",
+    "kb:lint": "npm run build && node dist/kb-cli.js lint --kb ./kb",
+    "kb:inspect-debug": "npm run build && node dist/kb-cli.js inspect-debug --kb ./kb",
+    "kb:status": "npm run build && node dist/kb-cli.js status --kb ./kb",
+    "ask": "npm run build && node dist/cli.js",
+    "web": "npm run build && npm run build:frontend && node dist/web-server.js",
+    "web:dev": "npm run web",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest --run",
+    "check": "npm run typecheck && npm run test"
+  },
+  "dependencies": {
+    "@react-pdf-viewer/core": "^3.12.0",
+    "@react-pdf-viewer/search": "^3.12.0",
+    "@sinclair/typebox": "^0.34.49",
+    "pdfjs-dist": "^3.11.174",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^18.3.28",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.4.2",
+    "vitest": "^3.0.0"
+  }
+}
