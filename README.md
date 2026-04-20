@@ -5,7 +5,7 @@
 - **KB Compiler（离线）**：扫描报表目录，抽结构、算模板指纹、生成索引与摘要  
 - **QA Runtime（在线）**：严格流水线执行：规范化 → 路由 → 歧义检查 → 结构定位 → 证据读取 → 确定性计算 → 校验 → 终答
 
-如果你只想快速理解原理，建议先打开 `docs/architecture-explained.html`（包含 KB 流程图与状态机图）。
+如果你只想快速理解原理，建议先通读本文档中“knowledgebase（KB）如何生成”和“问数的状态机”两节。
 
 > 开源提醒：本仓库默认 **不提交** 本地 `kb/` 数据（通常包含私有 Excel）。你可以用 `kb:bootstrap/kb:build` 在本地或服务器自行生成。
 
@@ -23,6 +23,9 @@
 - `src/cli.ts`：确定性问答 CLI（`npm run ask`）
 - `src/kb-cli.ts`：KB 构建 CLI（`npm run kb:*`）
 - `src/agent-host.ts` / `src/agent-tools.ts`：Agent 入口与工具封装
+- `src/web-server.ts`：Web 服务（状态面板、问答 API、Agent 流式事件、artifact 文件预览）
+- `web/react-src/`：当前主前端源码（React）
+- `web/react-dist/`：前端打包产物（`npm run build:frontend` 生成）
 - `kb/`：本地知识库目录（**本仓库不追踪**；由你本地生成/挂载）
 
 ## 快速开始
@@ -93,6 +96,29 @@ node dist/kb-cli.js build --kb ./kb --source ./example
 - `kb/summaries/by_file/*.md`：按文件摘要
 - `kb/summaries/by_period/*.md`：按期间摘要
 
+> 兼容说明：如果你走探索式流程（见下一小节），会生成 `workbook_map.v2.json` / `template_registry.v2.json`。运行时会自动优先加载可用的索引文件（无需手改代码）。
+
+#### 方式 C：探索式构建（适合复杂/不规则报表）
+
+当你的表结构非常不规则、希望先“探索再合并索引”时，可以走这一套：
+
+```bash
+# 1) 探索源目录，输出每个 workbook 的 exploration JSON
+npm run kb:explore -- --kb ./kb --source ./example
+
+# 2) 把 exploration 合并为 v2 索引
+npm run kb:merge -- --kb ./kb
+
+# 3) 产出 lint 报告，定位索引质量问题
+npm run kb:lint -- --kb ./kb
+```
+
+这条链路会产出：
+
+- `kb/explorations/*.json`：逐文件探索结果
+- `kb/workbook_map.v2.json` / `kb/template_registry.v2.json`：合并后的 v2 索引
+- `kb/reports/*`：lint 报告（JSON + Markdown）
+
 ### 5) 查看 KB 状态（用于排错/验收）
 
 ```bash
@@ -133,6 +159,13 @@ npm run agent:chat
 
 ### 8) 启动 Web Demo
 
+先确认两件事：
+
+1. 已生成 KB（至少执行过一次 `npm run kb:build` 或 `npm run kb:merge`）  
+2. 已安装依赖（`npm install`）
+
+启动命令（会自动编译 TS + 前端）：
+
 ```bash
 npm run web -- --port 3000
 ```
@@ -144,6 +177,34 @@ Web Demo 提供两种模式：
 - **确定性问答**：固定顺序调用 pipeline，展示结构化结果与 provenance
 - **Agent 模式**：展示回答文本、工具执行轨迹与可展开输出
 
+如果 KB 不在默认目录，可指定：
+
+```bash
+npm run web -- --port 3000 --kb ./kb
+```
+
+如果要启用 Agent 问答（DeepSeek）：
+
+```bash
+export DEEPSEEK_API_KEY=your_key
+npm run web -- --port 3000
+```
+
+### 9) 前端联调（开发时更高效）
+
+```bash
+# 终端 1：只启动后端服务（依赖 dist）
+npm run build
+node dist/web-server.js --port 3000 --kb ./kb
+```
+
+```bash
+# 终端 2：改了前端后单独重打包
+npm run build:frontend
+```
+
+> 当前仓库没有单独的 Vite dev server 脚本；前端改动通过 `build:frontend` 写入 `web/react-dist/` 后即可被 Web 服务读取。
+
 ## 从“完全空白”跑通的最短路径（报表在 `example/`）
 
 如果你刚 clone 仓库，且报表文件夹都已经放进了 `example/`，照抄下面这组命令即可：
@@ -154,9 +215,10 @@ npm run build
 npm run kb:bootstrap
 node dist/kb-cli.js build --kb ./kb --source ./example
 npm run kb:status
+npm run web -- --port 3000
 ```
 
-然后就可以开始问：
+然后在浏览器打开 `http://127.0.0.1:3000`，或直接用 CLI 开始问：
 
 ```bash
 npm run ask -- "（你的主体）2024年7月（你的指标）是多少"
@@ -202,6 +264,21 @@ npm run kb:build
 # 3) 查看告警/覆盖情况
 npm run kb:status
 ```
+
+### 复杂报表推荐流程（探索 → 合并 → 校验）
+
+```bash
+npm run kb:explore -- --kb ./kb --source ./example
+npm run kb:merge -- --kb ./kb
+npm run kb:lint -- --kb ./kb
+npm run kb:status
+```
+
+适用场景：
+
+- 跨 sheet 的层级表头很多、单元格合并复杂
+- 需要先看 exploration 中间结果，再决定索引合并策略
+- 需要 lint 报告辅助排查“为什么路由/定位不稳定”
 
 ### 可选：用 Agent 生成“KB Wiki”（面向人阅读的知识库说明/导航）
 
